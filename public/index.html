@@ -124,6 +124,84 @@
       cursor: pointer;
     }
 
+    /* Center Live Voice Overlay (Gol Orb) */
+    #live-overlay {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 66px;
+      background: rgba(11, 13, 23, 0.92);
+      backdrop-filter: blur(8px);
+      z-index: 50;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+    }
+
+    #live-overlay.show {
+      display: flex;
+    }
+
+    .live-orb {
+      width: 170px;
+      height: 170px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #38bdf8, #0284c7 60%, #0f172a 100%);
+      box-shadow: 0 0 40px rgba(56, 189, 248, 0.6), inset 0 0 25px rgba(255, 255, 255, 0.3);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: 1px;
+      animation: orbPulse 2s ease-in-out infinite;
+    }
+
+    .live-orb.speaking {
+      background: radial-gradient(circle at 30% 30%, #fb923c, #ea580c 60%, #0f172a 100%);
+      box-shadow: 0 0 55px rgba(249, 115, 22, 0.8), inset 0 0 25px rgba(255, 255, 255, 0.4);
+      animation: orbSpeak 0.9s ease-in-out infinite;
+    }
+
+    .live-orb.listening {
+      background: radial-gradient(circle at 30% 30%, #38bdf8, #2563eb 60%, #0f172a 100%);
+      box-shadow: 0 0 50px rgba(56, 189, 248, 0.75);
+      animation: orbPulse 1.4s ease-in-out infinite;
+    }
+
+    @keyframes orbPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.08); }
+    }
+
+    @keyframes orbSpeak {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.16); }
+    }
+
+    #live-status-text {
+      font-size: 16px;
+      font-weight: 600;
+      color: #e2e8f0;
+      text-align: center;
+      padding: 0 20px;
+    }
+
+    #live-close-btn {
+      background: rgba(239, 68, 68, 0.2);
+      border: 1px solid #ef4444;
+      color: #fecaca;
+      padding: 10px 24px;
+      border-radius: 24px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
     #status-bar {
       padding: 4px 16px;
       font-size: 12.5px;
@@ -168,6 +246,8 @@
       background: #111525;
       border-top: 1px solid rgba(255, 255, 255, 0.08);
       flex-shrink: 0;
+      position: relative;
+      z-index: 60;
     }
 
     .icon-btn {
@@ -248,6 +328,13 @@
     </div>
   </div>
 
+  <!-- Live Gol Orb Overlay -->
+  <div id="live-overlay">
+    <div class="live-orb" id="live-orb">LIVE</div>
+    <div id="live-status-text">Live Voice Chat chalu ho raha hai...</div>
+    <button id="live-close-btn">Live Band Karein</button>
+  </div>
+
   <div id="status-bar"></div>
 
   <div id="preview-area">
@@ -286,6 +373,11 @@
     const removeImgBtn = document.getElementById('remove-img');
     const statusBar = document.getElementById('status-bar');
 
+    const liveOverlay = document.getElementById('live-overlay');
+    const liveOrb = document.getElementById('live-orb');
+    const liveStatusText = document.getElementById('live-status-text');
+    const liveCloseBtn = document.getElementById('live-close-btn');
+
     let selectedImageBase64 = null;
     let selectedImageType = null;
     let isVoiceChatMode = false;
@@ -295,15 +387,29 @@
 
     function setStatus(msg) {
       statusBar.textContent = msg || '';
+      if (isVoiceChatMode && msg) {
+        liveStatusText.textContent = msg;
+      }
+    }
+
+    function setOrbState(state, text) {
+      liveOrb.classList.remove('speaking', 'listening');
+      if (state === 'speaking') {
+        liveOrb.classList.add('speaking');
+        liveOrb.textContent = 'BOL RAHA';
+      } else if (state === 'listening') {
+        liveOrb.classList.add('listening');
+        liveOrb.textContent = 'SUN RAHA';
+      } else {
+        liveOrb.textContent = 'LIVE';
+      }
+      if (text) liveStatusText.textContent = text;
     }
 
     function stopAllAudio() {
       if (currentAudioSource) {
         try { currentAudioSource.stop(); } catch (e) {}
         currentAudioSource = null;
-      }
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
       }
     }
 
@@ -345,42 +451,39 @@
 
         source.start(0);
       } catch (err) {
-        console.error('Audio play error:', err);
-        if (onDone) onDone();
+        setStatus('Audio Play Error: ' + err.message);
+        if (onDone) setTimeout(onDone, 800);
       }
     }
 
-    function fallbackSpeak(text, onDone = null) {
-      if (!('speechSynthesis' in window)) {
-        if (onDone) onDone();
-        return;
-      }
-      stopAllAudio();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'hi-IN';
-      utter.pitch = 0.85;
-      utter.rate = 1.05;
-      utter.onend = () => { if (onDone) onDone(); };
-      utter.onerror = () => { if (onDone) onDone(); };
-      window.speechSynthesis.speak(utter);
-    }
-
+    // Sirf Gemini ki asli ladke ki aawaz (No robotic fallback)
     async function speakWithGemini(text, onDone = null) {
       try {
+        setStatus('Gemini aawaz bana raha hai...');
+        if (isVoiceChatMode) setOrbState('speaking', 'Gemini aawaz bana raha hai...');
+
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'tts', textToSpeak: text })
         });
         const data = await res.json();
+
         if (res.ok && data.audioBase64) {
           setStatus(isVoiceChatMode ? 'Bol raha hoon...' : '');
+          if (isVoiceChatMode) setOrbState('speaking', 'Bol raha hoon...');
           playGeminiPCM(data.audioBase64, 24000, onDone);
         } else {
-          fallbackSpeak(text, onDone);
+          const errMsg = 'TTS Error: ' + (data.error || res.status);
+          setStatus(errMsg);
+          if (isVoiceChatMode) setOrbState('', errMsg);
+          if (onDone) setTimeout(onDone, 1000);
         }
       } catch (e) {
-        fallbackSpeak(text, onDone);
+        const errMsg = 'TTS Network Error: ' + e.message;
+        setStatus(errMsg);
+        if (isVoiceChatMode) setOrbState('', errMsg);
+        if (onDone) setTimeout(onDone, 1000);
       }
     }
 
@@ -411,6 +514,17 @@
       chatBox.appendChild(row);
       chatBox.scrollTop = chatBox.scrollHeight;
     }
+
+    function stopLiveVoiceChat() {
+      isVoiceChatMode = false;
+      voiceChatBtn.classList.remove('active');
+      liveOverlay.classList.remove('show');
+      stopAllAudio();
+      if (isListening && recognition) recognition.stop();
+      setStatus('Voice chat band kiya.');
+    }
+
+    liveCloseBtn.addEventListener('click', stopLiveVoiceChat);
 
     plusBtn.addEventListener('click', () => imageInput.click());
 
@@ -449,9 +563,9 @@
       previewArea.style.display = 'none';
 
       setStatus('Soch raha hoon...');
+      if (isVoiceChatMode) setOrbState('', 'Soch raha hoon...');
 
       try {
-        // Step 1: Pehle sirf text jawab lao (Bahut FAST!)
         const response = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -470,11 +584,9 @@
         }
 
         const reply = data.reply || 'Koi jawab nahi mila.';
-        addMessage(reply, 'ai'); // Text turant screen par dikha diya!
+        addMessage(reply, 'ai');
 
-        // Step 2: Agar Voice Chat on hai, to turant piche se Gemini ki aawaz mangwao
         if (isVoiceChatMode) {
-          setStatus('Aawaz aa rahi hai...');
           speakWithGemini(reply, () => {
             if (isVoiceChatMode) startListening();
           });
@@ -484,10 +596,7 @@
       } catch (err) {
         addMessage('⚠️ Error: ' + err.message, 'ai');
         setStatus('Backend check karein (/api/chat)');
-        if (isVoiceChatMode) {
-          isVoiceChatMode = false;
-          voiceChatBtn.classList.remove('active');
-        }
+        if (isVoiceChatMode) stopLiveVoiceChat();
       }
     }
 
@@ -507,7 +616,11 @@
 
       recognition.onstart = () => {
         isListening = true;
-        if (!isVoiceChatMode) micBtn.classList.add('listening');
+        if (isVoiceChatMode) {
+          setOrbState('listening', 'Sun raha hoon... Boliye');
+        } else {
+          micBtn.classList.add('listening');
+        }
         setStatus(isVoiceChatMode ? 'Live Voice Chat: Boliye...' : 'Sun raha hoon... Boliye');
       };
 
@@ -521,8 +634,7 @@
         micBtn.classList.remove('listening');
         if (event.error === 'not-allowed') {
           setStatus('Mic permission block hai. Browser settings mein mic Allow karein.');
-          isVoiceChatMode = false;
-          voiceChatBtn.classList.remove('active');
+          if (isVoiceChatMode) stopLiveVoiceChat();
         } else if (event.error === 'no-speech') {
           if (isVoiceChatMode) setTimeout(() => startListening(), 400);
         } else {
@@ -555,11 +667,7 @@
     }
 
     micBtn.addEventListener('click', () => {
-      if (isVoiceChatMode) {
-        isVoiceChatMode = false;
-        voiceChatBtn.classList.remove('active');
-        stopAllAudio();
-      }
+      if (isVoiceChatMode) stopLiveVoiceChat();
       if (isListening) {
         recognition && recognition.stop();
       } else {
@@ -572,21 +680,24 @@
         setStatus('Aapka browser voice chat support nahi karta.');
         return;
       }
-      isVoiceChatMode = !isVoiceChatMode;
       if (isVoiceChatMode) {
+        stopLiveVoiceChat();
+      } else {
         if (!audioCtx) {
           audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         }
         if (audioCtx.state === 'suspended') audioCtx.resume();
 
+        isVoiceChatMode = true;
         voiceChatBtn.classList.add('active');
+        liveOverlay.classList.add('show');
         stopAllAudio();
-        startListening();
-      } else {
-        voiceChatBtn.classList.remove('active');
-        stopAllAudio();
-        if (isListening) recognition.stop();
-        setStatus('Voice chat band kiya.');
+
+        const greeting = "Namaste mai vishawakarma ai hu bolo mai aap ki kaisi madat kar sakta hu";
+        setOrbState('speaking', greeting);
+        speakWithGemini(greeting, () => {
+          if (isVoiceChatMode) startListening();
+        });
       }
     });
   </script>
