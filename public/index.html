@@ -21,7 +21,6 @@
       overflow: hidden;
     }
 
-    /* Header */
     .header {
       display: flex;
       align-items: center;
@@ -59,7 +58,6 @@
       margin-top: 2px;
     }
 
-    /* Chat Area */
     #chat-box {
       flex: 1;
       overflow-y: auto;
@@ -126,11 +124,6 @@
       cursor: pointer;
     }
 
-    .speak-btn:active {
-      background: rgba(255, 122, 24, 0.3);
-    }
-
-    /* Status & Image Preview */
     #status-bar {
       padding: 4px 16px;
       font-size: 12.5px;
@@ -167,30 +160,41 @@
       cursor: pointer;
     }
 
-    /* Bottom Input Bar */
     .input-bar {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 10px 12px;
+      gap: 6px;
+      padding: 10px;
       background: #111525;
       border-top: 1px solid rgba(255, 255, 255, 0.08);
       flex-shrink: 0;
     }
 
     .icon-btn {
-      width: 42px;
-      height: 42px;
+      width: 40px;
+      height: 40px;
       border-radius: 50%;
       border: none;
       background: #1e2640;
       color: #e2e8f0;
-      font-size: 19px;
+      font-size: 18px;
       display: flex;
       align-items: center;
       justify-content: center;
       cursor: pointer;
       flex-shrink: 0;
+    }
+
+    .icon-btn.voice-chat {
+      background: #1e2640;
+      color: #38bdf8;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .icon-btn.voice-chat.active {
+      background: #0284c7;
+      color: #fff;
+      animation: pulse 1.2s infinite;
     }
 
     .icon-btn.listening {
@@ -212,12 +216,13 @@
 
     #user-input {
       flex: 1;
+      min-width: 0;
       background: #1a2035;
       color: #fff;
       border: 1px solid rgba(255, 255, 255, 0.12);
       border-radius: 22px;
-      padding: 11px 16px;
-      font-size: 15px;
+      padding: 10px 14px;
+      font-size: 14.5px;
       outline: none;
     }
 
@@ -228,7 +233,6 @@
 </head>
 <body>
 
-  <!-- Header -->
   <div class="header">
     <div class="logo">V</div>
     <div class="header-info">
@@ -237,30 +241,35 @@
     </div>
   </div>
 
-  <!-- Chat Messages -->
   <div id="chat-box">
     <div class="msg-row ai">
-      <div class="bubble">Namaste! Main Shree Vishwakarma AI hoon. Aap mujhse coding karwa sakte hain, photo bhej sakte hain, aur bolkar bhi baat kar sakte hain.</div>
-      <button class="speak-btn" onclick="speakText('Namaste! Main Shree Vishwakarma AI hoon. Aap mujhse coding karwa sakte hain, photo bhej sakte hain, aur bolkar bhi baat kar sakte hain.')">🔊 Sunें</button>
+      <div class="bubble">Namaste! Main Shree Vishwakarma AI hoon. Ab main bilkul natural ladke ki aawaz mein bol sakta hoon. Live Voice Chat button dabayein aur baat shuru karein!</div>
+      <button class="speak-btn" onclick="fallbackSpeak('Namaste! Main Shree Vishwakarma AI hoon. Ab main bilkul natural ladke ki aawaz mein bol sakta hoon.')">🔊 Sunein</button>
     </div>
   </div>
 
-  <!-- Status -->
   <div id="status-bar"></div>
 
-  <!-- Photo Preview -->
   <div id="preview-area">
     <img id="preview-img" src="" alt="preview" />
     <span style="font-size:13px; color:#cbd5e1; flex:1;">Photo selected</span>
     <button id="remove-img" title="Remove">×</button>
   </div>
 
-  <!-- Input Bar -->
   <div class="input-bar">
     <input type="file" id="image-input" accept="image/*" hidden />
     <button class="icon-btn" id="plus-btn" title="Photo bhejein">+</button>
     <input type="text" id="user-input" placeholder="Ask Shree Vishwakarma" autocomplete="off" />
-    <button class="icon-btn" id="mic-btn" title="Bolkar poochein">🎙️</button>
+    <button class="icon-btn" id="mic-btn" title="Bolkar likhein">🎙️</button>
+    <button class="icon-btn voice-chat" id="voice-chat-btn" title="Live Voice Chat">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <line x1="4" y1="10" x2="4" y2="14"></line>
+        <line x1="8" y1="6" x2="8" y2="18"></line>
+        <line x1="12" y1="3" x2="12" y2="21"></line>
+        <line x1="16" y1="7" x2="16" y2="17"></line>
+        <line x1="20" y1="10" x2="20" y2="14"></line>
+      </svg>
+    </button>
     <button class="icon-btn send" id="send-btn" title="Send">➤</button>
   </div>
 
@@ -269,6 +278,7 @@
     const userInput = document.getElementById('user-input');
     const sendBtn = document.getElementById('send-btn');
     const micBtn = document.getElementById('mic-btn');
+    const voiceChatBtn = document.getElementById('voice-chat-btn');
     const plusBtn = document.getElementById('plus-btn');
     const imageInput = document.getElementById('image-input');
     const previewArea = document.getElementById('preview-area');
@@ -278,12 +288,86 @@
 
     let selectedImageBase64 = null;
     let selectedImageType = null;
+    let isVoiceChatMode = false;
+    let isListening = false;
+    let currentAudioSource = null;
+    let audioCtx = null;
 
     function setStatus(msg) {
       statusBar.textContent = msg || '';
     }
 
-    function addMessage(text, sender, imageDataUrl = null) {
+    function stopAllAudio() {
+      if (currentAudioSource) {
+        try { currentAudioSource.stop(); } catch (e) {}
+        currentAudioSource = null;
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    // Gemini ki asli PCM aawaz ko browser mein play karne wala function
+    function playGeminiPCM(base64Data, sampleRate = 24000, onDone = null) {
+      try {
+        stopAllAudio();
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+
+        const binary = atob(base64Data);
+        const len = binary.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+
+        const int16 = new Int16Array(bytes.buffer);
+        const float32 = new Float32Array(int16.length);
+        for (let i = 0; i < int16.length; i++) {
+          float32[i] = int16[i] / 32768.0;
+        }
+
+        const buffer = audioCtx.createBuffer(1, float32.length, sampleRate);
+        buffer.getChannelData(0).set(float32);
+
+        const source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audioCtx.destination);
+        currentAudioSource = source;
+
+        source.onended = () => {
+          currentAudioSource = null;
+          if (onDone) onDone();
+        };
+
+        source.start(0);
+      } catch (err) {
+        console.error('Audio play error:', err);
+        if (onDone) onDone();
+      }
+    }
+
+    // Backup: agar server se audio na aaye to phone ki aawaz
+    function fallbackSpeak(text, onDone = null) {
+      if (!('speechSynthesis' in window)) {
+        if (onDone) onDone();
+        return;
+      }
+      stopAllAudio();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'hi-IN';
+      utter.pitch = 0.85;
+      utter.rate = 1.0;
+      utter.onend = () => { if (onDone) onDone(); };
+      utter.onerror = () => { if (onDone) onDone(); };
+      window.speechSynthesis.speak(utter);
+    }
+
+    function addMessage(text, sender, imageDataUrl = null, audioBase64 = null) {
       const row = document.createElement('div');
       row.className = `msg-row ${sender}`;
 
@@ -296,15 +380,20 @@
         bubble.appendChild(img);
       }
 
-      const textNode = document.createTextNode(text);
-      bubble.appendChild(textNode);
+      bubble.appendChild(document.createTextNode(text));
       row.appendChild(bubble);
 
       if (sender === 'ai') {
         const btn = document.createElement('button');
         btn.className = 'speak-btn';
-        btn.textContent = '🔊 Sunें';
-        btn.onclick = () => speakText(text);
+        btn.textContent = '🔊 Sunein';
+        btn.onclick = () => {
+          if (audioBase64) {
+            playGeminiPCM(audioBase64, 24000);
+          } else {
+            fallbackSpeak(text);
+          }
+        };
         row.appendChild(btn);
       }
 
@@ -312,20 +401,6 @@
       chatBox.scrollTop = chatBox.scrollHeight;
     }
 
-    // Text-to-Speech (Speaker)
-    function speakText(text) {
-      if (!('speechSynthesis' in window)) {
-        setStatus('Aapka browser bolkar sunana support nahi karta.');
-        return;
-      }
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'hi-IN';
-      utter.rate = 1;
-      window.speechSynthesis.speak(utter);
-    }
-
-    // Image Upload
     plusBtn.addEventListener('click', () => imageInput.click());
 
     imageInput.addEventListener('change', (e) => {
@@ -348,22 +423,21 @@
       previewArea.style.display = 'none';
     });
 
-    // Send Message to Backend (/api/chat)
-    async function sendMessage() {
-      const text = userInput.value.trim();
+    async function sendMessage(overrideText = null) {
+      const text = overrideText !== null ? overrideText.trim() : userInput.value.trim();
       if (!text && !selectedImageBase64) return;
 
       const currentImg = selectedImageBase64;
       const currentImgType = selectedImageType;
 
       addMessage(text || 'Photo', 'user', currentImg);
-      userInput.value = '';
+      if (overrideText === null) userInput.value = '';
       selectedImageBase64 = null;
       selectedImageType = null;
       imageInput.value = '';
       previewArea.style.display = 'none';
 
-      setStatus('Soch raha hoon...');
+      setStatus(isVoiceChatMode ? 'Soch aur aawaz bana raha hoon...' : 'Soch raha hoon...');
 
       try {
         const response = await fetch('/api/chat', {
@@ -372,7 +446,8 @@
           body: JSON.stringify({
             message: text,
             image: currentImg,
-            imageType: currentImgType
+            imageType: currentImgType,
+            needVoice: isVoiceChatMode
           })
         });
 
@@ -389,37 +464,52 @@
         }
 
         const reply = data.reply || data.text || 'Koi jawab nahi mila.';
-        addMessage(reply, 'ai');
-        setStatus('');
+        const audioBase64 = data.audioBase64 || null;
+
+        addMessage(reply, 'ai', null, audioBase64);
+
+        if (isVoiceChatMode) {
+          setStatus('Bol raha hoon...');
+          const afterSpeak = () => {
+            if (isVoiceChatMode) startListening();
+          };
+
+          if (audioBase64) {
+            playGeminiPCM(audioBase64, 24000, afterSpeak);
+          } else {
+            fallbackSpeak(reply, afterSpeak);
+          }
+        } else {
+          setStatus('');
+        }
       } catch (err) {
         addMessage('⚠️ Error: ' + err.message, 'ai');
         setStatus('Backend check karein (/api/chat)');
+        if (isVoiceChatMode) {
+          isVoiceChatMode = false;
+          voiceChatBtn.classList.remove('active');
+        }
       }
     }
 
-    sendBtn.addEventListener('click', sendMessage);
+    sendBtn.addEventListener('click', () => sendMessage());
     userInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') sendMessage();
     });
 
-    // Voice Input (Mic) with Error Handling
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
 
-    if (!SpeechRecognition) {
-      micBtn.addEventListener('click', () => {
-        setStatus('Aapka browser voice input support nahi karta (Chrome use karein).');
-      });
-    } else {
-      const recognition = new SpeechRecognition();
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
       recognition.lang = 'hi-IN';
       recognition.interimResults = false;
       recognition.maxAlternatives = 1;
-      let isListening = false;
 
       recognition.onstart = () => {
         isListening = true;
-        micBtn.classList.add('listening');
-        setStatus('Sun raha hoon... Boliye');
+        if (!isVoiceChatMode) micBtn.classList.add('listening');
+        setStatus(isVoiceChatMode ? 'Live Voice Chat: Boliye...' : 'Sun raha hoon... Boliye');
       };
 
       recognition.onend = () => {
@@ -432,8 +522,11 @@
         micBtn.classList.remove('listening');
         if (event.error === 'not-allowed') {
           setStatus('Mic permission block hai. Browser settings mein mic Allow karein.');
+          isVoiceChatMode = false;
+          voiceChatBtn.classList.remove('active');
         } else if (event.error === 'no-speech') {
-          setStatus('Aawaz nahi sunai di, dobara mic dabayein.');
+          setStatus('Aawaz nahi sunai di.');
+          if (isVoiceChatMode) setTimeout(() => startListening(), 500);
         } else {
           setStatus('Mic error: ' + event.error);
         }
@@ -441,23 +534,64 @@
 
       recognition.onresult = (event) => {
         const transcript = event.results[0][0].transcript;
-        userInput.value = transcript;
-        setStatus('');
-        sendMessage();
-      };
-
-      micBtn.addEventListener('click', () => {
-        try {
-          if (isListening) {
-            recognition.stop();
-          } else {
-            recognition.start();
-          }
-        } catch (e) {
-          setStatus('Mic start nahi ho saka: ' + e.message);
+        if (isVoiceChatMode) {
+          sendMessage(transcript);
+        } else {
+          userInput.value = transcript;
+          setStatus('');
+          sendMessage();
         }
-      });
+      };
     }
+
+    function startListening() {
+      if (!recognition) {
+        setStatus('Aapka browser voice input support nahi karta (Chrome use karein).');
+        return;
+      }
+      try {
+        if (!isListening) recognition.start();
+      } catch (e) {
+        console.log(e);
+      }
+    }
+
+    micBtn.addEventListener('click', () => {
+      if (isVoiceChatMode) {
+        isVoiceChatMode = false;
+        voiceChatBtn.classList.remove('active');
+        stopAllAudio();
+      }
+      if (isListening) {
+        recognition && recognition.stop();
+      } else {
+        startListening();
+      }
+    });
+
+    voiceChatBtn.addEventListener('click', () => {
+      if (!recognition) {
+        setStatus('Aapka browser voice chat support nahi karta.');
+        return;
+      }
+      isVoiceChatMode = !isVoiceChatMode;
+      if (isVoiceChatMode) {
+        // User tap par AudioContext unlock karna zaroori hai
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        voiceChatBtn.classList.add('active');
+        stopAllAudio();
+        startListening();
+      } else {
+        voiceChatBtn.classList.remove('active');
+        stopAllAudio();
+        if (isListening) recognition.stop();
+        setStatus('Voice chat band kiya.');
+      }
+    });
   </script>
 </body>
 </html>
