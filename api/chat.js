@@ -13,9 +13,9 @@ export default async function handler(req, res) {
       });
     }
 
-    // --- PART 1: Sirf Voice (TTS) ke liye fast request ---
+    // --- PART 1: Gemini ki asli ladke ki aawaz (TTS) ---
     if (action === 'tts') {
-      const cleanText = (textToSpeak || '').replace(/[*#_`~]/g, '').slice(0, 400);
+      const cleanText = (textToSpeak || '').replace(/[*#_`~]/g, '').slice(0, 450);
       if (!cleanText) {
         return res.status(400).json({ error: 'No text for TTS' });
       }
@@ -49,20 +49,25 @@ export default async function handler(req, res) {
         }
       );
 
+      const ttsData = await ttsResponse.json();
+
       if (!ttsResponse.ok) {
-        return res.status(ttsResponse.status).json({ error: 'TTS failed' });
+        const ttsErr = ttsData?.error?.message || `TTS HTTP ${ttsResponse.status}`;
+        return res.status(ttsResponse.status).json({ error: ttsErr });
       }
 
-      const ttsData = await ttsResponse.json();
       const inlineAudio = ttsData?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      if (!inlineAudio || !inlineAudio.data) {
+        return res.status(500).json({ error: 'Gemini ne audio data nahi bheja.' });
+      }
 
       return res.status(200).json({
-        audioBase64: inlineAudio?.data || null,
-        audioMimeType: inlineAudio?.mimeType || 'audio/pcm;rate=24000'
+        audioBase64: inlineAudio.data,
+        audioMimeType: inlineAudio.mimeType || 'audio/pcm;rate=24000'
       });
     }
 
-    // --- PART 2: Sirf Text Jawab ke liye super fast request ---
+    // --- PART 2: Fast Text & Photo Jawab ---
     const parts = [];
 
     if (image) {
