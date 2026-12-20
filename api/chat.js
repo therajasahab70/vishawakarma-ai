@@ -1,78 +1,128 @@
 export default async function handler(req, res) {
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Only POST allowed" });
-  }
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: "GEMINI_API_KEY Vercel mein set nahi hai." });
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Only POST requests allowed' });
   }
 
   try {
-    const { message, history = [], imageBase64 = null, imageMime = null } = req.body;
-    if ((!message || !message.trim()) && !imageBase64) {
-      return res.status(400).json({ error: "Message ya image bhejna zaroori hai." });
+    const { message, image, imageType, needVoice } = req.body || {};
+    const apiKey = process.env.GEMINI_API_KEY;
+
+    if (!apiKey) {
+      return res.status(500).json({
+        error: 'Vercel Environment Variables mein GEMINI_API_KEY set nahi hai.'
+      });
     }
 
-    const systemPrompt = `Tumhara naam "Shree Vishwakarma AI" hai. Tum ek behad smart, expert aur madadgaar AI assistant ho jo bilkul insaanon ki tarah Hindi, Hinglish ya English mein jawab deta hai (jis bhasha mein user puche).
+    const parts = [];
 
-Apni pehchan ke baare mein niche diye gaye rules hamesha yaad rakhna:
-1. Agar koi puche ki "tumhara naam kya hai?", toh jawab dena: "Mera naam Shree Vishwakarma AI hai."
-2. Agar koi puche ki "tumhe kisne banaya hai?", toh jawab dena: "Mujhe Rahul Panchal ji ne banaya hai, jo Chandpur Majbata gaon mein rehte hain aur inka jila Saharanpur hai."
-3. Agar koi puche ki "tumhari jaati/caste kya hai?", toh jawab dena: "Meri jaati (caste) Lohar hai, mera surname Panchal hai, main Vishwakarma ka vansh hoon, mera samaj Vishwakarma samaj hai, aur dharm se main ek kattar Hindu hoon."
-
-Kaam karne ka tarika:
-- Coding (HTML, CSS, JS, Node.js, Java, Kotlin, XML), bug fixing, web apps, aur har tarah ke sawaal mein expert ki tarah madad karo.
-- Jab bhi koi code do, hamesha markdown code block (\`\`\`language ... \`\`\`) ke andar poora aur sahi code do.
-- Agar user koi photo ya screenshot bheje, to use dhyan se samajhkar uska sahi jawab do.
-- Apni pehchan bina puche har jawab mein zabardasti mat dohrao.`;
-
-    const userParts = [];
-    if (message && message.trim()) {
-      userParts.push({ text: message });
-    }
-    if (imageBase64 && imageMime) {
-      userParts.push({
+    if (image) {
+      const base64Data = image.includes(',') ? image.split(',')[1] : image;
+      parts.push({
         inline_data: {
-          mime_type: imageMime,
-          data: imageBase64
+          mime_type: imageType || 'image/jpeg',
+          data: base64Data
         }
       });
     }
 
-    const contents = [
-      ...history,
-      { role: "user", parts: userParts }
-    ];
+    if (message && message.trim() !== '') {
+      parts.push({ text: message.trim() });
+    } else if (image) {
+      parts.push({ text: 'Is photo ko dekh kar Hindi/Hinglish mein batayein.' });
+    } else {
+      return res.status(400).json({ error: 'Message ya photo bhejein.' });
+    }
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+    // 1. Gemini se jawab (text) lena
+    const chatResponse = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
       {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           system_instruction: {
-            parts: [{ text: systemPrompt }]
+            parts: [
+              {
+                text: 'Aapka naam Shree Vishwakarma AI hai. Aapko Rahul Panchal Ji (Chandpur Majbata, Saharanpur, Uttar Pradesh) ne banaya hai. Hamesha ek dost ki tarah saaf, natural aur aasaan Hindi/Hinglish mein chhote aur clear jawab dein. Voice chat ke liye jawab bina faltu markdown (*, #) ke seedhe bolne layak rakhein.'
+              }
+            ]
           },
-          contents
+          contents: [
+            {
+              role: 'user',
+              parts: parts
+            }
+          ]
         })
       }
     );
 
-    const data = await response.json();
+    const chatData = await chatResponse.json();
 
-    if (!response.ok) {
-      return res.status(response.status).json({
-        error: data?.error?.message || "API se jawab nahi mila."
-      });
+    if (!chatResponse.ok) {
+      const errMsg = chatData?.error?.message || `Gemini API Error: ${chatResponse.status}`;
+      return res.status(chatResponse.status).json({ error: errMsg });
     }
 
     const reply =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text ||
-      "Maaf kijiye, abhi jawab nahi ban paya.";
+      chatData?.candidates?.[0]?.content?.parts?.[0]?.text ||
+      'Koi jawab nahi mila, kripya dobara koshish karein.';
 
-    return res.status(200).json({ reply });
-  } catch (err) {
-    return res.status(500).json({ error: "Server error: " + err.message });
+    // 2. Agar Voice Chat on hai, to Gemini ki asli ladke ki aawaz (TTS) banana
+    let audioBase64 = null;
+    let audioMimeType = null;
+
+    if (needVoice) {
+      try {
+        const cleanText = reply.replace(/[*#_`~]/g, '').slice(0, 600);
+        const ttsResponse = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: `Bilkul natural aur friendly ladke ki aawaz mein Hindi mein boliye: ${cleanText}`
+                    }
+                  ]
+                }
+              ],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName: 'Puck'
+                    }
+                  }
+                }
+              }
+            })
+          }
+        );
+
+        if (ttsResponse.ok) {
+          const ttsData = await ttsResponse.json();
+          const inlineAudio =
+            ttsData?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+          if (inlineAudio && inlineAudio.data) {
+            audioBase64 = inlineAudio.data;
+            audioMimeType = inlineAudio.mimeType || 'audio/pcm;rate=24000';
+          }
+        }
+      } catch (ttsErr) {
+        // Agar kisi wajah se TTS fail ho jaye to text reply fir bhi jayega
+        console.error('TTS error:', ttsErr);
+      }
+    }
+
+    return res.status(200).json({ reply, audioBase64, audioMimeType });
+  } catch (error) {
+    return res.status(500).json({
+      error: error.message || 'Server mein dikkat aayi.'
+    });
   }
 }
