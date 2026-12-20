@@ -4,7 +4,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { message, image, imageType, needVoice } = req.body || {};
+    const { action, message, image, imageType, textToSpeak } = req.body || {};
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
@@ -13,6 +13,56 @@ export default async function handler(req, res) {
       });
     }
 
+    // --- PART 1: Sirf Voice (TTS) ke liye fast request ---
+    if (action === 'tts') {
+      const cleanText = (textToSpeak || '').replace(/[*#_`~]/g, '').slice(0, 400);
+      if (!cleanText) {
+        return res.status(400).json({ error: 'No text for TTS' });
+      }
+
+      const ttsResponse = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: `Natural friendly ladke ki aawaz mein Hindi mein boliye: ${cleanText}`
+                  }
+                ]
+              }
+            ],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: 'Puck'
+                  }
+                }
+              }
+            }
+          })
+        }
+      );
+
+      if (!ttsResponse.ok) {
+        return res.status(ttsResponse.status).json({ error: 'TTS failed' });
+      }
+
+      const ttsData = await ttsResponse.json();
+      const inlineAudio = ttsData?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+
+      return res.status(200).json({
+        audioBase64: inlineAudio?.data || null,
+        audioMimeType: inlineAudio?.mimeType || 'audio/pcm;rate=24000'
+      });
+    }
+
+    // --- PART 2: Sirf Text Jawab ke liye super fast request ---
     const parts = [];
 
     if (image) {
@@ -33,7 +83,6 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Message ya photo bhejein.' });
     }
 
-    // 1. Gemini se bilkul short aur exact jawab lena
     const chatResponse = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
       {
@@ -50,9 +99,13 @@ SABSE ZAROORI NIYAM:
 2. Agar sirf naam pooche ("tumhara naam kya hai"), to sirf itna bolein: "Mera naam Shree Vishwakarma AI hai." Apne creator ya gaon/shehar ka naam BILKUL mat batayein.
 3. Creator ya banane wale ka naam, gaon ya pata TABHI batayein jab user khud pooche ("tumhe kisne banaya hai" ya "kahan ke ho").
 4. Har jawab ke aakhir mein "Bataiye main aapki kya madad kar sakta hoon?" ya koi faltu line BILKUL mat lagayein.
-5. Voice chat ke liye jawab bina *, #, ya markdown ke saaf Hindi/Hinglish mein rakhein.`
+5. Jawab bina *, #, ya markdown ke saaf Hindi/Hinglish mein rakhein.`
               }
             ]
+          },
+          generationConfig: {
+            maxOutputTokens: 150,
+            temperature: 0.5
           },
           contents: [
             {
@@ -73,59 +126,9 @@ SABSE ZAROORI NIYAM:
 
     const reply =
       chatData?.candidates?.[0]?.content?.parts?.[0]?.text ||
-      'Koi jawab nahi mila, kripya dobara koshish karein.';
+      'Koi jawab nahi mila.';
 
-    // 2. Agar Voice Chat on hai, to Gemini ki asli ladke ki aawaz (TTS) banana
-    let audioBase64 = null;
-    let audioMimeType = null;
-
-    if (needVoice) {
-      try {
-        const cleanText = reply.replace(/[*#_`~]/g, '').slice(0, 600);
-        const ttsResponse = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    {
-                      text: `Bilkul natural aur friendly ladke ki aawaz mein Hindi mein boliye: ${cleanText}`
-                    }
-                  ]
-                }
-              ],
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: {
-                      voiceName: 'Puck'
-                    }
-                  }
-                }
-              }
-            })
-          }
-        );
-
-        if (ttsResponse.ok) {
-          const ttsData = await ttsResponse.json();
-          const inlineAudio =
-            ttsData?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-          if (inlineAudio && inlineAudio.data) {
-            audioBase64 = inlineAudio.data;
-            audioMimeType = inlineAudio.mimeType || 'audio/pcm;rate=24000';
-          }
-        }
-      } catch (ttsErr) {
-        console.error('TTS error:', ttsErr);
-      }
-    }
-
-    return res.status(200).json({ reply, audioBase64, audioMimeType });
+    return res.status(200).json({ reply });
   } catch (error) {
     return res.status(500).json({
       error: error.message || 'Server mein dikkat aayi.'
