@@ -243,8 +243,8 @@
 
   <div id="chat-box">
     <div class="msg-row ai">
-      <div class="bubble">Namaste! Main Shree Vishwakarma AI hoon. Ab main bilkul natural ladke ki aawaz mein bol sakta hoon. Live Voice Chat button dabayein aur baat shuru karein!</div>
-      <button class="speak-btn" onclick="fallbackSpeak('Namaste! Main Shree Vishwakarma AI hoon. Ab main bilkul natural ladke ki aawaz mein bol sakta hoon.')">🔊 Sunein</button>
+      <div class="bubble">Namaste! Main Shree Vishwakarma AI hoon. Live Voice Chat button dabayein aur baat shuru karein!</div>
+      <button class="speak-btn" onclick="speakWithGemini('Namaste! Main Shree Vishwakarma AI hoon.')">🔊 Sunein</button>
     </div>
   </div>
 
@@ -307,7 +307,6 @@
       }
     }
 
-    // Gemini ki asli PCM aawaz ko browser mein play karne wala function
     function playGeminiPCM(base64Data, sampleRate = 24000, onDone = null) {
       try {
         stopAllAudio();
@@ -351,7 +350,6 @@
       }
     }
 
-    // Backup: agar server se audio na aaye to phone ki aawaz
     function fallbackSpeak(text, onDone = null) {
       if (!('speechSynthesis' in window)) {
         if (onDone) onDone();
@@ -361,13 +359,32 @@
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'hi-IN';
       utter.pitch = 0.85;
-      utter.rate = 1.0;
+      utter.rate = 1.05;
       utter.onend = () => { if (onDone) onDone(); };
       utter.onerror = () => { if (onDone) onDone(); };
       window.speechSynthesis.speak(utter);
     }
 
-    function addMessage(text, sender, imageDataUrl = null, audioBase64 = null) {
+    async function speakWithGemini(text, onDone = null) {
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'tts', textToSpeak: text })
+        });
+        const data = await res.json();
+        if (res.ok && data.audioBase64) {
+          setStatus(isVoiceChatMode ? 'Bol raha hoon...' : '');
+          playGeminiPCM(data.audioBase64, 24000, onDone);
+        } else {
+          fallbackSpeak(text, onDone);
+        }
+      } catch (e) {
+        fallbackSpeak(text, onDone);
+      }
+    }
+
+    function addMessage(text, sender, imageDataUrl = null) {
       const row = document.createElement('div');
       row.className = `msg-row ${sender}`;
 
@@ -387,13 +404,7 @@
         const btn = document.createElement('button');
         btn.className = 'speak-btn';
         btn.textContent = '🔊 Sunein';
-        btn.onclick = () => {
-          if (audioBase64) {
-            playGeminiPCM(audioBase64, 24000);
-          } else {
-            fallbackSpeak(text);
-          }
-        };
+        btn.onclick = () => speakWithGemini(text);
         row.appendChild(btn);
       }
 
@@ -437,48 +448,36 @@
       imageInput.value = '';
       previewArea.style.display = 'none';
 
-      setStatus(isVoiceChatMode ? 'Soch aur aawaz bana raha hoon...' : 'Soch raha hoon...');
+      setStatus('Soch raha hoon...');
 
       try {
+        // Step 1: Pehle sirf text jawab lao (Bahut FAST!)
         const response = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            action: 'chat',
             message: text,
             image: currentImg,
-            imageType: currentImgType,
-            needVoice: isVoiceChatMode
+            imageType: currentImgType
           })
         });
 
-        const raw = await response.text();
-        let data;
-        try {
-          data = JSON.parse(raw);
-        } catch {
-          throw new Error('Server ne valid JSON nahi bheja (Status: ' + response.status + ')');
-        }
+        const data = await response.json();
 
         if (!response.ok) {
-          throw new Error(data.error || data.reply || 'API error: ' + response.status);
+          throw new Error(data.error || 'API error: ' + response.status);
         }
 
-        const reply = data.reply || data.text || 'Koi jawab nahi mila.';
-        const audioBase64 = data.audioBase64 || null;
+        const reply = data.reply || 'Koi jawab nahi mila.';
+        addMessage(reply, 'ai'); // Text turant screen par dikha diya!
 
-        addMessage(reply, 'ai', null, audioBase64);
-
+        // Step 2: Agar Voice Chat on hai, to turant piche se Gemini ki aawaz mangwao
         if (isVoiceChatMode) {
-          setStatus('Bol raha hoon...');
-          const afterSpeak = () => {
+          setStatus('Aawaz aa rahi hai...');
+          speakWithGemini(reply, () => {
             if (isVoiceChatMode) startListening();
-          };
-
-          if (audioBase64) {
-            playGeminiPCM(audioBase64, 24000, afterSpeak);
-          } else {
-            fallbackSpeak(reply, afterSpeak);
-          }
+          });
         } else {
           setStatus('');
         }
@@ -525,8 +524,7 @@
           isVoiceChatMode = false;
           voiceChatBtn.classList.remove('active');
         } else if (event.error === 'no-speech') {
-          setStatus('Aawaz nahi sunai di.');
-          if (isVoiceChatMode) setTimeout(() => startListening(), 500);
+          if (isVoiceChatMode) setTimeout(() => startListening(), 400);
         } else {
           setStatus('Mic error: ' + event.error);
         }
@@ -576,7 +574,6 @@
       }
       isVoiceChatMode = !isVoiceChatMode;
       if (isVoiceChatMode) {
-        // User tap par AudioContext unlock karna zaroori hai
         if (!audioCtx) {
           audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         }
