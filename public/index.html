@@ -411,6 +411,9 @@
         try { currentAudioSource.stop(); } catch (e) {}
         currentAudioSource = null;
       }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     }
 
     function playGeminiPCM(base64Data, sampleRate = 24000, onDone = null) {
@@ -456,7 +459,23 @@
       }
     }
 
-    // Sirf Gemini ki asli ladke ki aawaz (No robotic fallback)
+    // Browser ki apni aawaz (Fail-safe, 24 ghante unlimited)
+    function fallbackSpeak(text, onDone = null) {
+      if (!('speechSynthesis' in window)) {
+        if (onDone) onDone();
+        return;
+      }
+      stopAllAudio();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'hi-IN';
+      utter.pitch = 0.85;
+      utter.rate = 1.05;
+      utter.onend = () => { if (onDone) onDone(); };
+      utter.onerror = () => { if (onDone) onDone(); };
+      window.speechSynthesis.speak(utter);
+    }
+
+    // Gemini voice aur Limit khatam hone par automatic Browser voice (Smart Hybrid)
     async function speakWithGemini(text, onDone = null) {
       try {
         setStatus('Gemini aawaz bana raha hai...');
@@ -474,16 +493,13 @@
           if (isVoiceChatMode) setOrbState('speaking', 'Bol raha hoon...');
           playGeminiPCM(data.audioBase64, 24000, onDone);
         } else {
-          const errMsg = 'TTS Error: ' + (data.error || res.status);
-          setStatus(errMsg);
-          if (isVoiceChatMode) setOrbState('', errMsg);
-          if (onDone) setTimeout(onDone, 1000);
+          // QUOTA LIMIT KHATAM HONE PAR TURANT PHONE KI AAWAAZ PAR SHIFT
+          if (isVoiceChatMode) setOrbState('speaking', 'Bol raha hoon...');
+          fallbackSpeak(text, onDone);
         }
       } catch (e) {
-        const errMsg = 'TTS Network Error: ' + e.message;
-        setStatus(errMsg);
-        if (isVoiceChatMode) setOrbState('', errMsg);
-        if (onDone) setTimeout(onDone, 1000);
+        // NETWORK ERROR HONE PAR TURANT PHONE KI AAWAAZ PAR SHIFT
+        fallbackSpeak(text, onDone);
       }
     }
 
@@ -688,18 +704,4 @@
         }
         if (audioCtx.state === 'suspended') audioCtx.resume();
 
-        isVoiceChatMode = true;
-        voiceChatBtn.classList.add('active');
-        liveOverlay.classList.add('show');
-        stopAllAudio();
-
-        const greeting = "Namaste mai vishawakarma ai hu bolo mai aap ki kaisi madat kar sakta hu";
-        setOrbState('speaking', greeting);
-        speakWithGemini(greeting, () => {
-          if (isVoiceChatMode) startListening();
-        });
-      }
-    });
-  </script>
-</body>
-</html>
+       
